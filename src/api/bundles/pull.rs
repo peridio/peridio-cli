@@ -36,6 +36,60 @@ pub struct PullCommand {
     output: Option<PathBuf>,
 }
 
+/// The HTTP client for binary downloads. Download URLs are served through a CDN whose firewall
+/// rejects requests that carry no `User-Agent`, so every request identifies itself.
+fn download_client() -> Result<reqwest::Client, Error> {
+    reqwest::Client::builder()
+        .user_agent(concat!("peridio-cli/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| Error::Generic {
+            error: format!("Failed to create HTTP client: {e}"),
+        })
+}
+
+/// Downloads a binary and checks its size against the manifest. A non-success response is
+/// reported with its status instead of being taken for the content. Download URLs are signed, so
+/// they are kept out of error messages.
+async fn download_binary(
+    client: &reqwest::Client,
+    url: &str,
+    binary_id: &str,
+    expected_size: u64,
+) -> Result<Vec<u8>, Error> {
+    let response = client.get(url).send().await.map_err(|e| Error::Generic {
+        error: format!("Failed to download binary {binary_id}: {}", e.without_url()),
+    })?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(Error::Generic {
+            error: format!("Failed to download binary {binary_id}: HTTP {status}"),
+        });
+    }
+
+    let content = response
+        .bytes()
+        .await
+        .map_err(|e| Error::Generic {
+            error: format!(
+                "Failed to read content of binary {binary_id}: {}",
+                e.without_url()
+            ),
+        })?
+        .to_vec();
+
+    let actual_size = content.len() as u64;
+    if actual_size != expected_size {
+        return Err(Error::Generic {
+            error: format!(
+                "Size mismatch for binary {binary_id}: expected {expected_size}, got {actual_size}"
+            ),
+        });
+    }
+
+    Ok(content)
+}
+
 /// Extract the resource ID from a PRN
 fn extract_id_from_prn(prn: &str) -> Result<String, Error> {
     let parsed = Prn::parse(prn).map_err(|e| Error::Generic {
@@ -339,6 +393,8 @@ impl PullCommand {
 
         eprintln!("Added bundle.json to archive");
 
+        let download_client = download_client()?;
+
         // Download and add each binary in manifest order
         for (index, manifest_item) in bundle_json.bundle.manifest.iter().enumerate() {
             eprintln!(
@@ -371,33 +427,13 @@ impl PullCommand {
                 })?;
 
             // Download the actual binary content
-            let client = reqwest::Client::new();
-            let response = client
-                .get(&download_url_response.download_url)
-                .send()
-                .await
-                .map_err(|e| Error::Generic {
-                    error: format!("Failed to download binary content: {}", e),
-                })?;
-
-            let binary_content = response
-                .bytes()
-                .await
-                .map_err(|e| Error::Generic {
-                    error: format!("Failed to read binary content: {}", e),
-                })?
-                .to_vec();
-
-            // Verify the content matches expected size
-            let actual_size = binary_content.len() as u64;
-            if actual_size != manifest_item.size {
-                return Err(Error::Generic {
-                    error: format!(
-                        "Size mismatch for binary {}: expected {}, got {}",
-                        manifest_item.binary_id, manifest_item.size, actual_size
-                    ),
-                });
-            }
+            let binary_content = download_binary(
+                &download_client,
+                &download_url_response.download_url,
+                &manifest_item.binary_id,
+                manifest_item.size,
+            )
+            .await?;
 
             // Verify the content hash matches expected hash
             use sha2::{Digest, Sha256};
@@ -440,7 +476,11 @@ impl PullCommand {
                 ),
             })?;
 
-            eprintln!("Added {} to archive ({} bytes)", artifact_name, actual_size);
+            eprintln!(
+                "Added {} to archive ({} bytes)",
+                artifact_name,
+                binary_content.len()
+            );
         }
 
         // Write CPIO trailer
@@ -454,5 +494,132 @@ impl PullCommand {
         })?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Serves one response and returns the URL, with a signed-looking query string, and a handle
+    /// that yields the request it received (lowercased). With `require_user_agent` the server
+    /// behaves like a firewall: a request without a `User-Agent` gets a 403 error page instead.
+    async fn mock_cdn(
+        require_user_agent: bool,
+        status: u16,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/binary?Signature=secret",
+            listener.local_addr().unwrap()
+        );
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+            }
+
+            let request = String::from_utf8_lossy(&request).to_lowercase();
+            let (status, body) = if require_user_agent && !request.contains("\r\nuser-agent:") {
+                (403, "<html><h1>403 ERROR</h1>Request blocked.</html>")
+            } else {
+                (status, body)
+            };
+
+            let response = format!(
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+
+            request
+        });
+
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn download_sends_a_user_agent_and_returns_the_content() {
+        let (url, server) = mock_cdn(true, 200, "hello").await;
+
+        let content = download_binary(&download_client().unwrap(), &url, "bin-1", 5)
+            .await
+            .unwrap();
+        assert_eq!(content, b"hello");
+
+        let request = server.await.unwrap();
+        let expected = format!("user-agent: peridio-cli/{}", env!("CARGO_PKG_VERSION"));
+        assert!(request.contains(&expected), "{request}");
+    }
+
+    #[tokio::test]
+    async fn a_firewall_rejection_is_reported_with_its_status() {
+        // a client with no User-Agent, as the CLI used before, gets the firewall's error page
+        let (url, _server) = mock_cdn(true, 200, "hello").await;
+
+        let err = download_binary(&reqwest::Client::new(), &url, "bin-2", 5)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("bin-2"), "{err}");
+        assert!(err.contains("HTTP 403"), "{err}");
+        assert!(!err.contains("Size mismatch"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_error_status_is_never_taken_for_the_content() {
+        // the error page happens to have the expected size
+        let (url, _server) = mock_cdn(false, 404, "12345").await;
+
+        let err = download_binary(&download_client().unwrap(), &url, "bin-3", 5)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("HTTP 404"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn content_of_the_wrong_size_is_a_size_mismatch() {
+        let (url, _server) = mock_cdn(false, 200, "hello").await;
+
+        let err = download_binary(&download_client().unwrap(), &url, "bin-4", 6)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            err.contains("Size mismatch for binary bin-4: expected 6, got 5"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn errors_do_not_contain_the_signed_url() {
+        // nothing listens on port 1
+        let err = download_binary(
+            &download_client().unwrap(),
+            "http://127.0.0.1:1/binary?Signature=secret",
+            "bin-5",
+            5,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+
+        assert!(err.contains("bin-5"), "{err}");
+        assert!(!err.contains("secret"), "{err}");
+        assert!(!err.contains("127.0.0.1"), "{err}");
     }
 }
