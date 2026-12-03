@@ -78,7 +78,7 @@ struct BodyProgress {
 
 /// The request error and its causes as one line. The presigned URL carries credentials, so the
 /// URL is dropped from the error and scrubbed from the text of every cause.
-fn describe_request_error(error: reqwest::Error, url: &str) -> String {
+pub(crate) fn describe_request_error(error: reqwest::Error, url: &str) -> String {
     let mut causes = Vec::new();
     let mut source = std::error::Error::source(&error);
 

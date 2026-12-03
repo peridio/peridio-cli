@@ -1,3 +1,4 @@
+use crate::api::binary_upload::describe_request_error;
 use crate::api::Command;
 use crate::utils::prn_parser::Prn;
 use crate::utils::{PRNType, PRNValueParser};
@@ -36,11 +37,16 @@ pub struct PullCommand {
     output: Option<PathBuf>,
 }
 
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The HTTP client for binary downloads. Download URLs are served through a CDN whose firewall
-/// rejects requests that carry no `User-Agent`, so every request identifies itself.
+/// rejects requests that carry no `User-Agent`, so every request identifies itself. No `Referer`
+/// is sent on a redirect, because the signed query string would end up in it.
 fn download_client() -> Result<reqwest::Client, Error> {
     reqwest::Client::builder()
         .user_agent(concat!("peridio-cli/", env!("CARGO_PKG_VERSION")))
+        .referer(false)
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(|e| Error::Generic {
             error: format!("Failed to create HTTP client: {e}"),
@@ -57,7 +63,10 @@ async fn download_binary(
     expected_size: u64,
 ) -> Result<Vec<u8>, Error> {
     let response = client.get(url).send().await.map_err(|e| Error::Generic {
-        error: format!("Failed to download binary {binary_id}: {}", e.without_url()),
+        error: format!(
+            "Failed to download binary {binary_id}: {}",
+            describe_request_error(e, url)
+        ),
     })?;
 
     let status = response.status();
@@ -73,7 +82,7 @@ async fn download_binary(
         .map_err(|e| Error::Generic {
             error: format!(
                 "Failed to read content of binary {binary_id}: {}",
-                e.without_url()
+                describe_request_error(e, url)
             ),
         })?
         .to_vec();
@@ -510,6 +519,18 @@ mod tests {
         status: u16,
         body: &'static str,
     ) -> (String, tokio::task::JoinHandle<String>) {
+        mock_cdn_with(require_user_agent, status, body, None, None).await
+    }
+
+    /// Like `mock_cdn`, with an optional `Location` header and an optional content length to
+    /// declare instead of the body's own, so the body can be cut short.
+    async fn mock_cdn_with(
+        require_user_agent: bool,
+        status: u16,
+        body: &'static str,
+        location: Option<String>,
+        declared_length: Option<usize>,
+    ) -> (String, tokio::task::JoinHandle<String>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
             "http://{}/binary?Signature=secret",
@@ -536,9 +557,12 @@ mod tests {
                 (status, body)
             };
 
+            let location = location
+                .map(|l| format!("location: {l}\r\n"))
+                .unwrap_or_default();
             let response = format!(
-                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
+                "HTTP/1.1 {status} X\r\n{location}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                declared_length.unwrap_or(body.len())
             );
             socket.write_all(response.as_bytes()).await.unwrap();
 
@@ -564,7 +588,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_firewall_rejection_is_reported_with_its_status() {
-        // a client with no User-Agent, as the CLI used before, gets the firewall's error page
+        // a client with no User-Agent gets the firewall's error page
         let (url, _server) = mock_cdn(true, 200, "hello").await;
 
         let err = download_binary(&reqwest::Client::new(), &url, "bin-2", 5)
@@ -607,19 +631,55 @@ mod tests {
 
     #[tokio::test]
     async fn errors_do_not_contain_the_signed_url() {
-        // nothing listens on port 1
-        let err = download_binary(
-            &download_client().unwrap(),
-            "http://127.0.0.1:1/binary?Signature=secret",
-            "bin-5",
-            5,
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        // a port that was just free and has no listener
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/binary?Signature=secret",
+            listener.local_addr().unwrap()
+        );
+        drop(listener);
+
+        let err = download_binary(&download_client().unwrap(), &url, "bin-5", 5)
+            .await
+            .unwrap_err()
+            .to_string();
 
         assert!(err.contains("bin-5"), "{err}");
+        assert!(err.to_lowercase().contains("refused"), "{err}");
         assert!(!err.contains("secret"), "{err}");
         assert!(!err.contains("127.0.0.1"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_body_cut_short_is_reported_without_the_signed_url() {
+        // the response declares 10 bytes and sends 3
+        let (url, _server) = mock_cdn_with(false, 200, "abc", None, Some(10)).await;
+
+        let err = download_binary(&download_client().unwrap(), &url, "bin-6", 10)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            err.contains("Failed to read content of binary bin-6"),
+            "{err}"
+        );
+        assert!(!err.contains("secret"), "{err}");
+        assert!(!err.contains("127.0.0.1"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_followed_without_sending_the_signed_url_in_a_referer() {
+        let (target_url, target) = mock_cdn(false, 200, "hello").await;
+        let (url, _server) = mock_cdn_with(false, 302, "", Some(target_url), None).await;
+
+        let content = download_binary(&download_client().unwrap(), &url, "bin-7", 5)
+            .await
+            .unwrap();
+        assert_eq!(content, b"hello");
+
+        let request = target.await.unwrap();
+        assert!(!request.contains("referer:"), "{request}");
+        assert!(request.contains("user-agent: peridio-cli/"), "{request}");
     }
 }
