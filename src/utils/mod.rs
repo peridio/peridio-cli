@@ -352,13 +352,11 @@ pub fn normalize_path<P: AsRef<Path>>(path: P) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path_ref.components() {
         match component {
-            Component::ParentDir => {
-                // Only pop if we have something to pop, otherwise keep the ..
-                if !normalized.as_os_str().is_empty() && normalized.file_name().is_some() {
-                    normalized.pop();
-                } else {
-                    normalized.push(component);
-                }
+            // Only pop if we have something to pop, otherwise keep the ..
+            Component::ParentDir
+                if !normalized.as_os_str().is_empty() && normalized.file_name().is_some() =>
+            {
+                normalized.pop();
             }
             _ => {
                 normalized.push(component);
@@ -447,3 +445,94 @@ pub use prn_parser::PRNBuilder;
 //         Ok(result)
 //     }
 // }
+
+#[cfg(test)]
+mod normalize_path_tests {
+    use super::*;
+
+    /// The original `if`/`else` form of `normalize_path`, kept to check the match-guard form
+    /// against it.
+    #[allow(clippy::collapsible_match)]
+    fn nested_if_form<P: AsRef<Path>>(path: P) -> PathBuf {
+        let path_ref = path.as_ref();
+        let ends_with_slash = path_ref
+            .to_str()
+            .map_or_else(|| false, |s| s.ends_with('/'));
+
+        let mut normalized = PathBuf::new();
+        for component in path_ref.components() {
+            match component {
+                Component::ParentDir => {
+                    if !normalized.as_os_str().is_empty() && normalized.file_name().is_some() {
+                        normalized.pop();
+                    } else {
+                        normalized.push(component);
+                    }
+                }
+                _ => {
+                    normalized.push(component);
+                }
+            }
+        }
+
+        if ends_with_slash {
+            normalized.push("");
+        }
+
+        normalized
+    }
+
+    #[test]
+    fn resolves_parent_references() {
+        assert_eq!(normalize_path("a/b/../c"), PathBuf::from("a/c"));
+        assert_eq!(normalize_path("a/b/../../c"), PathBuf::from("c"));
+        assert_eq!(normalize_path("a/./b"), PathBuf::from("a/b"));
+    }
+
+    #[test]
+    fn keeps_parent_references_that_have_nothing_to_pop() {
+        assert_eq!(normalize_path("../a"), PathBuf::from("../a"));
+        assert_eq!(normalize_path("a/../../b"), PathBuf::from("../b"));
+        assert_eq!(normalize_path("/.."), PathBuf::from("/.."));
+        assert_eq!(normalize_path(".."), PathBuf::from(".."));
+    }
+
+    #[test]
+    fn preserves_a_trailing_slash() {
+        assert_eq!(normalize_path("a/b/../c/"), PathBuf::from("a/c/"));
+        assert_eq!(normalize_path("../"), PathBuf::from("../"));
+    }
+
+    #[test]
+    fn matches_the_nested_if_form_on_many_paths() {
+        let parts = ["a", "b", "..", ".", "c"];
+        let mut paths = vec![String::new(), "/".to_string()];
+
+        // every path of up to five components, with and without a leading and a trailing slash
+        let mut current = vec![String::new()];
+        for _ in 0..5 {
+            let mut next = Vec::new();
+            for prefix in &current {
+                for part in parts {
+                    next.push(if prefix.is_empty() {
+                        part.to_string()
+                    } else {
+                        format!("{prefix}/{part}")
+                    });
+                }
+            }
+            paths.extend(next.iter().cloned());
+            current = next;
+        }
+
+        for path in paths.clone() {
+            for variant in [path.clone(), format!("/{path}"), format!("{path}/")] {
+                assert_eq!(
+                    normalize_path(&variant),
+                    nested_if_form(&variant),
+                    "{variant}"
+                );
+            }
+        }
+    }
+}

@@ -167,9 +167,7 @@ impl Command<CreateCommand> {
                     &out_priv_pem,
                     ed25519_dalek::pkcs8::spki::der::pem::LineEnding::LF,
                 )
-                .unwrap_or_else(|_| {
-                    panic!("Can't save private key to {}", &out_priv_pem.display())
-                });
+                .unwrap_or_else(|_| panic!("Can't save private key to {}", out_priv_pem.display()));
 
             let out_pub_pem = out_path.join("public.pem");
             ensure!(
@@ -181,7 +179,7 @@ impl Command<CreateCommand> {
                     &out_pub_pem,
                     ed25519_dalek::pkcs8::spki::der::pem::LineEnding::LF,
                 )
-                .unwrap_or_else(|_| panic!("Can't save public key to {}", &out_pub_pem.display()));
+                .unwrap_or_else(|_| panic!("Can't save public key to {}", out_pub_pem.display()));
             let pub_key_bytes = verifying_key.as_bytes();
 
             let value = general_purpose::STANDARD.encode(pub_key_bytes);
