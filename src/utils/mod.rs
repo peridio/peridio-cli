@@ -482,9 +482,12 @@ mod normalize_path_tests {
         normalized
     }
 
-    /// The normalized path as text, so a lost trailing separator is visible.
+    /// The normalized path as text, so a lost trailing separator is visible. The native
+    /// separator is written as `/`, so the expected values hold on every platform.
     fn normalized_text(path: &str) -> String {
-        normalize_path(path).to_string_lossy().into_owned()
+        normalize_path(path)
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/")
     }
 
     #[test]
