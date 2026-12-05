@@ -482,25 +482,39 @@ mod normalize_path_tests {
         normalized
     }
 
+    /// The normalized path as text, so a lost trailing separator is visible.
+    fn normalized_text(path: &str) -> String {
+        normalize_path(path).to_string_lossy().into_owned()
+    }
+
     #[test]
     fn resolves_parent_references() {
-        assert_eq!(normalize_path("a/b/../c"), PathBuf::from("a/c"));
-        assert_eq!(normalize_path("a/b/../../c"), PathBuf::from("c"));
-        assert_eq!(normalize_path("a/./b"), PathBuf::from("a/b"));
+        assert_eq!(normalized_text("a/b/../c"), "a/c");
+        assert_eq!(normalized_text("a/b/../../c"), "c");
+        assert_eq!(normalized_text("a/./b"), "a/b");
     }
 
     #[test]
     fn keeps_parent_references_that_have_nothing_to_pop() {
-        assert_eq!(normalize_path("../a"), PathBuf::from("../a"));
-        assert_eq!(normalize_path("a/../../b"), PathBuf::from("../b"));
-        assert_eq!(normalize_path("/.."), PathBuf::from("/.."));
-        assert_eq!(normalize_path(".."), PathBuf::from(".."));
+        assert_eq!(normalized_text("../a"), "../a");
+        assert_eq!(normalized_text("a/../../b"), "../b");
+        assert_eq!(normalized_text("/.."), "/..");
+        assert_eq!(normalized_text(".."), "..");
     }
 
     #[test]
     fn preserves_a_trailing_slash() {
-        assert_eq!(normalize_path("a/b/../c/"), PathBuf::from("a/c/"));
-        assert_eq!(normalize_path("../"), PathBuf::from("../"));
+        assert_eq!(normalized_text("a/b/../c/"), "a/c/");
+        assert_eq!(normalized_text("../"), "../");
+        assert_eq!(normalized_text("a/b/"), "a/b/");
+    }
+
+    #[test]
+    fn the_text_comparison_sees_a_trailing_slash() {
+        // `PathBuf` equality compares components and ignores a trailing separator, so these
+        // tests compare text instead
+        assert_eq!(PathBuf::from("a/c/"), PathBuf::from("a/c"));
+        assert_ne!(normalized_text("a/c/"), normalized_text("a/c"));
     }
 
     #[test]
@@ -527,9 +541,10 @@ mod normalize_path_tests {
 
         for path in paths.clone() {
             for variant in [path.clone(), format!("/{path}"), format!("{path}/")] {
+                // compare the exact text: `PathBuf` equality ignores a trailing separator
                 assert_eq!(
-                    normalize_path(&variant),
-                    nested_if_form(&variant),
+                    normalize_path(&variant).as_os_str(),
+                    nested_if_form(&variant).as_os_str(),
                     "{variant}"
                 );
             }
