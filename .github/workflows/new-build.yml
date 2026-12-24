@@ -14,7 +14,7 @@ jobs:
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Cargo check project
@@ -44,12 +44,12 @@ jobs:
           # keep the matrix include, in case we want to to test in other systems, keep in mind is more expensive
           - os: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
       - name: Checkout peridio/peridio-cloud for integration tests
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: peridio/peridio-cloud
           ssh-key: ${{ secrets.PERIDIO_CLOUD_DEPLOY_KEY }}
@@ -92,7 +92,7 @@ jobs:
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: "rustfmt"
@@ -104,7 +104,7 @@ jobs:
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: "clippy"
@@ -140,7 +140,7 @@ jobs:
             target: x86_64-pc-windows-gnu
             suffix: .exe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           target: ${{ matrix.target }}
