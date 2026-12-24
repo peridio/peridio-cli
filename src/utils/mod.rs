@@ -345,9 +345,7 @@ pub fn path_from(input: &str) -> Result<PathBuf, std::io::Error> {
 /// Preserves trailing slashes in the original path.
 pub fn normalize_path<P: AsRef<Path>>(path: P) -> PathBuf {
     let path_ref = path.as_ref();
-    let ends_with_slash = path_ref
-        .to_str()
-        .map_or_else(|| false, |s| s.ends_with('/'));
+    let ends_with_slash = path_ref.to_str().is_some_and(|s| s.ends_with('/'));
 
     let mut normalized = PathBuf::new();
     for component in path_ref.components() {
