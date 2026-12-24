@@ -63,7 +63,7 @@ jobs:
           elixir-version: 1.18.1
 
       - name: Restore deps and _build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ env.PERIDIO_CLOUD_PATH }}/deps
