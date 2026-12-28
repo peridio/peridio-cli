@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 peridio-sdk = { git = "https://github.com/peridio/peridio-rust.git", tag = "1.4.0" }
 serde_json = "1.0.125"
-snafu = "0.8.4"
+snafu = "0.9.2"
 log = "0.4"
 env_logger = "0.10"
 tokio = { version = "1.39.3", features = ["full"] }
@@ -49,7 +49,7 @@ time = { version = "0.3.36", features = ["formatting", "parsing", "macros"] }
 x509-parser = "0.16.0"
 aws-lc-rs = "1.10.0"
 dialoguer = "0.11.0"
-dirs = "6.0.0"
+dirs = "7.0.0"
 # we can't use the latest version until ed25519-dalek is updated
 rand_core = { version = "0.6.4", default-features = true, features = [
     "getrandom",
