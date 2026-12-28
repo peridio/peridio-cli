@@ -7,7 +7,9 @@ use crate::{
 use ::time::macros::format_description;
 use ::time::OffsetDateTime;
 use clap::Parser;
-use rcgen::{CertificateParams, DistinguishedName, DnType, IsCa, KeyPair};
+use rcgen::{
+    CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair, PKCS_ECDSA_P256_SHA256,
+};
 use serde_json::json;
 use snafu::ResultExt;
 use std::env;
@@ -93,8 +95,9 @@ impl Command<CreateCommand> {
         params.not_before = start;
         params.not_after = end;
 
-        // key pair
-        let key_pair = KeyPair::generate().context(CertParamsCreationSnafu)?;
+        // key pair, with the algorithm named because the default of rcgen changes between releases
+        let key_pair =
+            KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).context(CertParamsCreationSnafu)?;
 
         // signed by or self signed
         let cert = if let Some(signer_name) = self.inner.signer {
@@ -131,12 +134,10 @@ impl Command<CreateCommand> {
                         fs::read_to_string(path).context(NonExistingPathSnafu { path })?
                     };
 
-                    let signer_cert = CertificateParams::from_ca_cert_pem(&signer_cert_pem)
-                        .context(CertParamsCreationSnafu)?
-                        .self_signed(&signer_key)
-                        .context(CertificateCreationSnafu)?;
+                    let issuer = Issuer::from_ca_cert_pem(&signer_cert_pem, signer_key)
+                        .context(CertParamsCreationSnafu)?;
                     params
-                        .signed_by(&key_pair, &signer_cert, &signer_key)
+                        .signed_by(&key_pair, &issuer)
                         .context(CertificateCreationSnafu)?
                 } else {
                     let mut error = StyledStr::new();
@@ -193,12 +194,10 @@ impl Command<CreateCommand> {
                 fs::read_to_string(path).context(NonExistingPathSnafu { path })?
             };
 
-            let signer_cert = CertificateParams::from_ca_cert_pem(&signer_cert_pem)
-                .context(CertParamsCreationSnafu)?
-                .self_signed(&signer_key)
-                .context(CertificateCreationSnafu)?;
+            let issuer = Issuer::from_ca_cert_pem(&signer_cert_pem, signer_key)
+                .context(CertParamsCreationSnafu)?;
             params
-                .signed_by(&key_pair, &signer_cert, &signer_key)
+                .signed_by(&key_pair, &issuer)
                 .context(CertificateCreationSnafu)?
         } else {
             params
