@@ -25,7 +25,7 @@ reqwest = { version = "0.12.7", default-features = false, features = [
     "stream",
 ] }
 serde = "1.0.208"
-indicatif = "0.17.8"
+indicatif = "0.18.6"
 futures-util = "0.3.30"
 flate2 = "1.0.32"
 tar = "0.4.41"
