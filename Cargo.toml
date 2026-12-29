@@ -41,7 +41,7 @@ termcolor = "1.4.1"
 ed25519-dalek = { version = "2.1.1", features = ["pem", "rand_core"] }
 sha2 = "0.10.8"
 backon = { version = "0.5.0", features = ["tokio-sleep"] }
-console = "0.15.8"
+console = "0.16.8"
 clap-num = "1.1.1"
 rcgen = { version = "=0.14.12", features = ["aws_lc_rs", "pem", "x509-parser"] }
 shellexpand = "3.1.0"
